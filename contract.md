@@ -1,6 +1,7 @@
 # BioKit — API & Behavior Contract
 
 **Course:** Bioinformatics Algorithms  
+**Faculty:** Faculty of Science, Alexandria University  
 **Semester:** Fall 2026–2027  
 **Project:** BioKit — Integrated Bioinformatics Toolkit  
 **Python:** 3.10+  
@@ -11,16 +12,18 @@
 
 ## 1. Project Overview
 
-BioKit is a Python package integrating seven Bioinformatics algorithm labs into one toolkit.
+BioKit is a Python package integrating seven bioinformatics algorithm topics into one toolkit.
 
 The package provides:
+
 - Seven algorithm modules.
 - An interactive REPL.
 - A command-line interface (CLI).
+- A Tkinter desktop GUI.
 - An integrated analysis pipeline.
 - Automated regression tests using `unittest`.
 
-The main objective is to provide reusable algorithms, consistent interfaces, and a deterministic integrated report.
+The interfaces must delegate algorithm execution to the shared module functions. Algorithm logic must not be duplicated inside interface or presentation code.
 
 ## 2. Project Structure
 
@@ -37,6 +40,7 @@ BioKit/
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── cli.py
+│       ├── gui.py
 │       ├── repl.py
 │       ├── pipeline.py
 │       ├── lab1_dna.py
@@ -55,15 +59,14 @@ BioKit/
 ├── contract.md
 ├── README.md
 ├── pyproject.toml
-├── report.txt
-└── report_cli.txt
+└── report.txt
 ```
 
 ## 3. Module Responsibilities and Public APIs
 
-The following signatures use the parameter names and default values in the submitted source code.
+The following descriptions summarize the public functions and their responsibilities. The submitted Python source files remain authoritative for exact signatures, defaults, validation, and return types.
 
-### 3.1 Lab 1 — DNA Operations
+### 3.1 DNA
 
 **Module:** `biotoolkit.lab1_dna`
 
@@ -79,7 +82,7 @@ Responsible for fundamental DNA sequence operations.
 - `parse_fasta(text)` — Parses FASTA text into a dictionary of sequence names and sequences.
 - `storage_mb(n_bases, bits=2)` — Estimates DNA storage requirements in megabytes.
 
-### 3.2 Lab 2 — DNA Operations and Analysis
+### 3.2 DNA Processing
 
 **Module:** `biotoolkit.lab2_ops`
 
@@ -94,7 +97,7 @@ Responsible for transcription, translation, mutation analysis, PCR, and digestio
 - `copy_sequential(s, n)` — Performs sequential copying.
 - `copy_doubling(s, n)` — Performs doubling copying.
 
-### 3.3 Lab 3 — Partial Digest Problem: Brute Force
+### 3.3 Brute Force PDP
 
 **Module:** `biotoolkit.lab3_pdp_brute`
 
@@ -105,9 +108,9 @@ Responsible for solving restriction mapping using brute-force search.
 - `brute_force_pdp(L)` — Finds valid point configurations.
 - `mirror(X)` — Calculates the mirrored point configuration.
 
-PDP distance multiplicities are represented using `collections.Counter`.
+PDP distance multiplicities are represented using `collections.Counter`, not `set`.
 
-### 3.4 Lab 4 — Partial Digest Problem: Branch and Bound
+### 3.4 Branch & Bound PDP
 
 **Module:** `biotoolkit.lab4_pdp_bb`
 
@@ -125,10 +128,17 @@ Responsible for restriction mapping using branch-and-bound techniques.
 ```
 
 The statistics dictionary contains:
+
 - `calls`: Number of recursive calls.
 - `tested`: Number of tested candidates.
 
-### 3.5 Lab 5 — Motif Scoring
+`spdp(gamma, lam)` returns:
+
+```python
+(width, pairs, valid_maps)
+```
+
+### 3.5 Motif Scoring
 
 **Module:** `biotoolkit.lab5_motif_score`
 
@@ -144,7 +154,7 @@ Responsible for identifying and evaluating regulatory motifs.
 - `greedy_motif_search(dna, l)` — Performs greedy motif search.
 - `brute_force_motif(dna, l)` — Returns the best start vector and score as `(starts, score)`.
 
-### 3.6 Lab 6 — Motif Search Algorithms
+### 3.6 Motif Search
 
 **Module:** `biotoolkit.lab6_motif_search`
 
@@ -162,7 +172,7 @@ The branch-and-bound method returns:
 (best_pattern, best_distance, vertices_visited, leaves_examined)
 ```
 
-### 3.7 Lab 7 — Genome Rearrangements
+### 3.7 Genome Rearrangements
 
 **Module:** `biotoolkit.lab7_rearrangements`
 
@@ -197,6 +207,8 @@ These conventions must remain consistent across all modules and interfaces.
 4. Branch-and-bound algorithms expose work statistics where specified.
 5. Algorithm modules are separate from interface-specific input and output operations.
 6. The pipeline is the single source of truth for integrated report generation.
+7. The GUI must call the same underlying algorithm functions used by the other interfaces.
+8. User-entered values in the GUI must be converted to the argument types expected by the selected algorithm.
 
 ## 6. Pipeline Contract
 
@@ -228,14 +240,15 @@ It integrates six stages:
 6. Genome Rearrangement Analysis.
 
 Additional behavior:
+
 - The pipeline reads the motif example data when the supplied FASTA does not contain at least two sequences.
 - It uses the project permutation data for the rearrangement demonstration when no explicit permutation is supplied.
 - The input label is for report display and must be a non-empty relative path.
 - The report uses a fixed section order and deterministic formatting.
 
-The pipeline is the single source of truth for report generation. Both the REPL and CLI call `run_pipeline()` and write its returned string to `report.txt`.
+The pipeline is the single source of truth for report generation. Interfaces that expose report generation must call `run_pipeline()` rather than implementing a second report generator.
 
-For identical inputs and options, both interfaces must produce byte-identical report content.
+For identical inputs and options, report content must be byte-identical.
 
 ## 7. Interactive REPL
 
@@ -274,9 +287,10 @@ The REPL also accepts `exit` and `quit` to terminate the session.
 
 ### 7.3 Direct function calls
 
-The REPL exposes registered functions from the seven lab modules and the pipeline through an explicit function registry.
+The REPL exposes registered functions from the seven algorithm modules and the pipeline through an explicit function registry.
 
 Supported expressions include:
+
 - String, integer, and float literals.
 - Session variables.
 - Lists and tuples.
@@ -284,8 +298,6 @@ Supported expressions include:
 - Calls to registered functions using positional arguments.
 
 Only registered functions can be called. Keyword arguments, arbitrary attribute access, and unrestricted Python evaluation are not supported.
-
-The REPL preserves the existing numbered command menu and delegates algorithm execution to the corresponding modules.
 
 ## 8. Command-Line Interface (CLI)
 
@@ -307,7 +319,7 @@ The CLI uses `argparse` and provides the following subcommands:
 | `pancake` | Sorts a permutation using pancake sorting. |
 | `pipeline` | Runs the complete integrated analysis pipeline. |
 
-The pipeline command accepts:
+Example:
 
 ```powershell
 toolkit pipeline --fasta data/example.fasta --enzyme GAATTC --cut-offset 1 --motif-len 4 --window 20
@@ -315,7 +327,92 @@ toolkit pipeline --fasta data/example.fasta --enzyme GAATTC --cut-offset 1 --mot
 
 The CLI delegates algorithm execution to the lab modules and uses `run_pipeline()` for integrated report generation.
 
-## 9. Edge Cases and Validation
+## 9. Tkinter Desktop GUI
+
+**Module:** `biotoolkit.gui`
+
+The desktop interface is implemented using `tkinter` and `tkinter.ttk`, both from the Python Standard Library.
+
+### 9.1 Launching
+
+From the repository root:
+
+```powershell
+python -m biotoolkit.gui
+```
+
+After installation, the registered entry point is:
+
+```powershell
+biokit-gui
+```
+
+### 9.2 Interface organization
+
+The GUI provides:
+
+- **Dashboard:** displays the number of algorithm categories and operations, and provides navigation to each category.
+- **Algorithm workspace:** presents a selector for the chosen operation, dynamically generated input fields, and execution controls.
+- **Results panel:** displays returned values and errors, and provides copy and clear actions.
+- **Analysis Pipeline:** accepts a FASTA file and pipeline parameters, displays the generated report, and exports it as a text file.
+
+### 9.3 Algorithm categories shown in the GUI
+
+The GUI uses these display names:
+
+1. `1 - DNA`
+2. `2 - DNA Processing`
+3. `3 - Brute Force PDP`
+4. `4 - Branch & Bound PDP`
+5. `5 - Motif Scoring`
+6. `6 - Motif Search`
+7. `7 - Genome Rearrangements`
+
+The display labels do not change the underlying Python module names or public function names.
+
+### 9.4 Operation coverage
+
+The GUI exposes 40 operations across the seven categories:
+
+| Category | Number of operations |
+|---|---:|
+| DNA | 9 |
+| DNA Processing | 8 |
+| Brute Force PDP | 4 |
+| Branch & Bound PDP | 2 |
+| Motif Scoring | 7 |
+| Motif Search | 5 |
+| Genome Rearrangements | 5 |
+| **Total** | **40** |
+
+### 9.5 Input handling
+
+Each operation defines its own input fields. The GUI converts entered values into the expected types:
+
+- `int` — integer input.
+- `float` — floating-point input.
+- `bool` — Boolean input.
+- `ints` — comma-separated or newline-separated integers.
+- `strings` — newline-separated strings, with comma separators also accepted.
+- `text` — single-line text.
+- `multiline` — multi-line text.
+
+The GUI invokes the selected function with the converted positional arguments. It displays returned values in the results panel and catches exceptions for display as error messages.
+
+### 9.6 Pipeline behavior
+
+The GUI reads the selected FASTA file as UTF-8 text and calls the shared `run_pipeline()` function with the configured enzyme, cut offset, motif length, window size, and input filename.
+
+The generated report can be previewed in the GUI and exported to a user-selected `.txt` file.
+
+### 9.7 GUI constraints
+
+- No algorithm implementation is duplicated in the GUI.
+- The GUI must use the shared functions from the algorithm modules and pipeline.
+- GUI code must remain within the Python Standard Library.
+- The GUI is an additional interface; it must not change REPL or CLI behavior.
+
+## 10. Edge Cases and Validation
 
 The implementation includes validation and boundary handling in the relevant algorithm modules.
 
@@ -332,7 +429,7 @@ The test suite verifies, among other cases:
 
 Specific validation behavior should be read from the corresponding function implementation. This contract does not claim that every possible invalid input has been exhaustively tested.
 
-## 10. Testing and Verification
+## 11. Testing and Verification
 
 The project uses Python's built-in `unittest` framework.
 
@@ -341,33 +438,27 @@ Test files:
 - `tests/test_labs.py`
 - `tests/test_pipeline.py`
 
-Test execution:
+Run the tests from the repository root:
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-**Verified result for the uploaded source snapshot:**
+**Previously verified result for the project source snapshot:**
 
 - Total tests: 33
 - Passed: 33
 - Failed: 0
 
-The pipeline was also executed successfully through the REPL using:
+The pipeline was also executed through the REPL and CLI. Their report outputs were compared for identical inputs and produced matching content in the previously verified snapshot.
 
-```text
-report data/example.fasta GAATTC
-```
+The GUI should additionally be smoke-tested by launching it, opening each category, running representative operations, and generating and exporting a pipeline report. The 33-test result above refers to the automated test suite and does not claim automated GUI test coverage.
 
-The report completed all six stages and was saved as `report.txt`.
+## 12. Packaging and Execution
 
-The REPL and CLI report outputs were previously compared for identical inputs and produced matching content.
+The project uses a `src/` package layout and setuptools as its build backend.
 
-## 11. Packaging and Execution
-
-The project uses a `src/` package layout.
-
-Installation:
+Install in editable mode:
 
 ```powershell
 python -m pip install -e .
@@ -379,7 +470,7 @@ Interactive REPL:
 biotoolkit
 ```
 
-The package can also be launched as a module:
+Module launch:
 
 ```powershell
 python -m biotoolkit
@@ -391,15 +482,22 @@ CLI:
 toolkit --help
 ```
 
-The two console entry points are defined in `pyproject.toml`:
+GUI:
+
+```powershell
+biokit-gui
+```
+
+The console entry points are defined in `pyproject.toml`:
 
 ```toml
 [project.scripts]
 biotoolkit = "biotoolkit.repl:main"
 toolkit = "biotoolkit.cli:main"
+biokit-gui = "biotoolkit.gui:main"
 ```
 
-The package configuration uses setuptools with the `src/` layout and declares:
+The package declares:
 
 ```toml
 dependencies = []
@@ -407,31 +505,25 @@ dependencies = []
 
 Therefore, the project has no third-party runtime dependencies.
 
-## 12. Team Ownership
-
-Complete the following table with the actual team members and reviewers.
+## 13. Team Ownership
 
 | Component | Primary Owner | Secondary Reviewer |
 |---|---|---|
-| Lab 1 — DNA Operations | Khaled Elsafy | Ahmed Khaled |
-| Lab 2 — DNA Operations | Ahmed Khaled | Mazen Hassan |
-| Lab 3 — Brute Force PDP | Yousef Mansor | Khaled Elsafy |
-| Lab 4 — Branch and Bound PDP | Mazen Hassan | Zeyad Mohamed |
-| Lab 5 — Motif Scoring | Zeyad Mohamed | Ahmed Khaled |
-| Lab 6 — Motif Search | Khaled Elsafy | Yousef Mansor |
-| Lab 7 — Rearrangements | Ahmed Khaled | Zeyad Mohamed |
+| DNA | Khaled Elsafy | Ahmed Khaled |
+| DNA Processing | Ahmed Khaled | Mazen Hassan |
+| Brute Force PDP | Yousef Mansor | Khaled Elsafy |
+| Branch & Bound PDP | Mazen Hassan | Zeyad Mohamed |
+| Motif Scoring | Zeyad Mohamed | Ahmed Khaled |
+| Motif Search | Khaled Elsafy | Yousef Mansor |
+| Genome Rearrangements | Ahmed Khaled | Zeyad Mohamed |
 | REPL | Khaled Elsafy | Ahmed Khaled |
 | CLI | Mazen Hassan | Khaled Elsafy |
 | Pipeline | Yousef Mansor | Mazen Hassan |
 | Tests and Packaging | Zeyad Mohamed | Khaled Elsafy |
+| Tkinter GUI | Khaled Elsafy | Ahmed Khaled |
 
-
-**Note:** Ownership information must reflect the actual team assignments. Do not leave placeholders in the final submission.
-
----
-
-## 13. Final Notes
+## 14. Final Notes
 
 This document describes the BioKit package structure, module responsibilities, public API behavior, indexing conventions, interfaces, pipeline, and recorded test results.
 
-The contract must remain consistent with the submitted source code and must be updated whenever public function signatures or behavior change.
+The contract must remain consistent with the submitted source code and must be updated whenever public function signatures, behavior, interface responsibilities, or component ownership change.

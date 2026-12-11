@@ -11,6 +11,7 @@ dependencies = []
 [project.scripts]
 biotoolkit = "biotoolkit.repl:main"
 toolkit = "biotoolkit.cli:main"
+biokit-gui = "biotoolkit.gui:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
