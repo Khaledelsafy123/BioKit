@@ -15,7 +15,17 @@ A Python-based bioinformatics toolkit that brings seven algorithmic topics toget
 </div>
 
 ---
-
+<p align="center">
+  <a href="#overview">Overview</a> •
+  <a href="#features">Features</a> •
+  <a href="#algorithm-categories">Algorithms</a> •
+  <a href="#desktop-application">GUI</a> •
+  <a href="#installation">Installation</a> •
+  <a href="#usage">Usage</a> •
+  <a href="#project-structure">Structure</a> •
+  <a href="#team">Team</a>
+</p>
+---
 ## Overview
 
 BioKit is an integrated toolkit developed for the **Bioinformatics Algorithms** course at the Faculty of Science, Alexandria University.
