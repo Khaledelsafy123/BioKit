@@ -1,8 +1,11 @@
-
 """Modern Tkinter desktop interface for the BioKit toolkit."""
 
-from pathlib import Path
+import queue
+import threading
 import tkinter as tk
+from collections import namedtuple
+from pathlib import Path
+from pprint import pformat
 from tkinter import filedialog, messagebox, ttk
 
 from . import lab1_dna as lab1
@@ -15,7 +18,9 @@ from . import lab7_rearrangements as lab7
 from .pipeline import run_pipeline
 
 
-# Application theme.
+# --------------------------------------------------------------------------
+# Theme
+# --------------------------------------------------------------------------
 BG = "#0B1120"
 SIDEBAR = "#0F192B"
 PANEL = "#142239"
@@ -24,14 +29,31 @@ INPUT_BG = "#091321"
 BLUE = "#3B82F6"
 BLUE_HOVER = "#2563EB"
 TEXT = "#F1F5F9"
+SUBTLE = "#CBD5E1"
 MUTED = "#94A3B8"
+DIM = "#64748B"
+ACCENT = "#60A5FA"
 BORDER = "#263954"
-SUCCESS = "#34D399"
+ACTIVE_BG = "#1D3A64"
+ACTIVE_FG = "#93C5FD"
 DANGER = "#F87171"
 
+FONT = "Segoe UI"
+MONO = "Consolas"
+
+TRUE_VALUES = {"true", "1", "yes", "y"}
+CARD_COLUMNS = 3
+SIDEBAR_WIDTH = 350
+SIDEBAR_COLLAPSED = 76
+
+
+# --------------------------------------------------------------------------
+# Operation catalogue
+# --------------------------------------------------------------------------
+Field = namedtuple("Field", "label key type default")
 
 # Each field is (label, key, type, default).
-OPERATIONS = {
+_RAW_OPERATIONS = {
     "1 - DNA": {
         "Complement": (lab1.complement, [
             ("DNA sequence", "sequence", "text", "ATGCGT")]),
@@ -168,77 +190,476 @@ OPERATIONS = {
     },
 }
 
+OPERATIONS = {
+    section: {
+        name: (function, [Field(*field) for field in fields])
+        for name, (function, fields) in operations.items()
+    }
+    for section, operations in _RAW_OPERATIONS.items()
+}
 
-# Convert input text into the argument type expected by an algorithm.
+SECTION_DESCRIPTIONS = {
+    "1 - DNA": "Sequence analysis and DNA operations.",
+    "2 - DNA Processing": "Transcription, translation and PCR.",
+    "3 - Brute Force PDP": "Brute-force partial digest problem.",
+    "4 - Branch & Bound PDP": "Optimized partial digest algorithms.",
+    "5 - Motif Scoring": "Profiles, consensus and motif scoring.",
+    "6 - Motif Search": "Search and identify DNA motifs.",
+    "7 - Genome Rearrangements": "Permutation and reversal algorithms.",
+}
+
+PIPELINE_FIELDS = [
+    ("Restriction Enzyme", "enzyme", "GAATTC"),
+    ("Cut Offset", "cut_offset", "1"),
+    ("Motif Length", "motif_len", "4"),
+    ("Window Size", "window", "20"),
+]
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
 def parse_value(raw, field_type):
+    """Convert input text into the argument type an algorithm expects."""
     value = raw.strip()
 
-    if field_type == "int":
-        return int(value)
-    if field_type == "float":
-        return float(value)
-    if field_type == "bool":
-        return value.lower() in {"true", "1", "yes", "y"}
-    if field_type in {"ints", "strings"}:
-        parts = [
-            part.strip()
-            for part in value.replace(",", "\n").splitlines()
-            if part.strip()
-        ]
-        return [int(part) for part in parts] if field_type == "ints" else parts
+    try:
+        if field_type == "int":
+            return int(value)
+        if field_type == "float":
+            return float(value)
+        if field_type == "bool":
+            return value.lower() in TRUE_VALUES
+        if field_type in {"ints", "strings"}:
+            parts = [
+                part.strip()
+                for part in value.replace(",", "\n").splitlines()
+                if part.strip()
+            ]
+            return [int(p) for p in parts] if field_type == "ints" else parts
+    except ValueError:
+        kind = {"int": "a whole number", "float": "a number",
+                "ints": "whole numbers"}[field_type]
+        raise ValueError(f"expected {kind}, got {value!r}") from None
 
     return raw if field_type == "multiline" else value
 
 
+def format_result(value):
+    """Turn an algorithm's return value into readable text."""
+    if value is None:
+        return "Completed (no return value)."
+    if isinstance(value, str):
+        return value
+    return pformat(value, width=60)
+
+
+def make_label(parent, text, *, fg=TEXT, size=9, bold=False, **kwargs):
+    """Create a label that inherits its parent's background."""
+    return tk.Label(
+        parent,
+        text=text,
+        bg=kwargs.pop("bg", parent.cget("bg")),
+        fg=fg,
+        font=(FONT, size, "bold" if bold else "normal"),
+        **kwargs,
+    )
+
+
+def scrolled_text(parent, font_size=10):
+    """Return (frame, text) — a read/write Text with a themed scrollbar."""
+    frame = tk.Frame(parent, bg=INPUT_BG)
+    text = tk.Text(
+        frame, bg=INPUT_BG, fg=TEXT, insertbackground="white",
+        relief="flat", wrap="word", font=(MONO, font_size),
+        padx=12, pady=12,
+    )
+    bar = ttk.Scrollbar(
+        frame, orient="vertical", command=text.yview,
+        style="Bio.Vertical.TScrollbar",
+    )
+    text.configure(yscrollcommand=bar.set)
+    bar.pack(side="right", fill="y")
+    text.pack(side="left", fill="both", expand=True)
+    return frame, text
+
+
+def bind_recursive(widget, sequence, callback):
+    """Bind an event on a widget and all of its descendants."""
+    widget.bind(sequence, callback, add="+")
+    for child in widget.winfo_children():
+        bind_recursive(child, sequence, callback)
+
+
+class Tooltip:
+    """Small hover label shown to the right of a widget."""
+
+    def __init__(self, widget, text):
+        self.widget, self.text = widget, text
+        self.tip = None
+        self._job = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<Destroy>", self._hide, add="+")
+        widget.bind("<Button-1>", self._hide, add="+")
+
+    def _schedule(self, _event=None):
+        self._job = self.widget.after(350, self._show)
+
+    def _show(self):
+        if self.tip or not self.widget.winfo_exists():
+            return
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        tk.Label(
+            self.tip, text=self.text, bg=PANEL_LIGHT, fg=TEXT,
+            font=(FONT, 9), padx=10, pady=5,
+            highlightthickness=1, highlightbackground=BORDER,
+        ).pack()
+        x = self.widget.winfo_rootx() + self.widget.winfo_width() + 8
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() // 2 - 14
+        self.tip.wm_geometry(f"+{x}+{y}")
+
+    def _hide(self, _event=None):
+        if self._job:
+            try:
+                self.widget.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
+
+
+class ScrollableFrame(tk.Frame):
+    """A vertically scrollable container; put children in `.inner`."""
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=BG)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        bar = ttk.Scrollbar(
+            self, orient="vertical", command=self.canvas.yview,
+            style="Bio.Vertical.TScrollbar")
+        self.canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+
+        self.inner = tk.Frame(self.canvas, bg=BG)
+        self._window = self.canvas.create_window(
+            (0, 0), window=self.inner, anchor="nw")
+        self.inner.bind(
+            "<Configure>",
+            lambda _e: self.canvas.configure(
+                scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind(
+            "<Configure>",
+            lambda e: self.canvas.itemconfigure(self._window, width=e.width))
+
+        # Mouse wheel (Windows/macOS use <MouseWheel>, Linux uses Button-4/5).
+        self.bind_all("<MouseWheel>", self._on_wheel)
+        self.bind_all("<Button-4>", lambda e: self._scroll(-1))
+        self.bind_all("<Button-5>", lambda e: self._scroll(1))
+        self.bind("<Destroy>", self._on_destroy)
+
+    def _scroll(self, units):
+        if self.inner.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(units, "units")
+
+    def _on_wheel(self, event):
+        self._scroll(-1 if event.delta > 0 else 1)
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                self.unbind_all(sequence)
+
+
+def set_output(widget, value, is_error=False):
+    """Display text in a read-only output widget (safe if destroyed)."""
+    if not widget.winfo_exists():
+        return
+    widget.configure(state="normal", fg=DANGER if is_error else TEXT)
+    widget.delete("1.0", "end")
+    widget.insert("1.0", str(value))
+    widget.configure(state="disabled")
+
+
+# --------------------------------------------------------------------------
+# Lab page
+# --------------------------------------------------------------------------
+class LabPage:
+    """One algorithm category: selector, input form and result view."""
+
+    def __init__(self, app, parent, section):
+        self.app = app
+        self.operations = OPERATIONS[section]
+        self.getters = {}  # field key -> callable returning raw text
+        self._build(parent)
+
+    # -- layout ------------------------------------------------------------
+    def _build(self, parent):
+        app = self.app
+
+        selector_panel = app.panel(parent)
+        selector_panel.pack(fill="x")
+        make_label(selector_panel, "SELECT ALGORITHM", fg=MUTED, size=8,
+                   bold=True).pack(anchor="w", pady=(0, 9))
+
+        self.selector = ttk.Combobox(
+            selector_panel, values=list(self.operations), state="readonly",
+            style="Bio.TCombobox", font=(FONT, 10),
+        )
+        self.selector.pack(fill="x")
+        self.selector.current(0)
+        self.selector.bind("<<ComboboxSelected>>", lambda _e: self.render_fields())
+
+        workspace = tk.Frame(parent, bg=BG)
+        workspace.pack(fill="both", expand=True, pady=(15, 0))
+
+        input_panel = app.panel(workspace)
+        input_panel.pack(side="left", fill="both", expand=True, padx=(0, 12))
+        output_panel = app.panel(workspace)
+        output_panel.pack(side="left", fill="both", expand=True)
+
+        make_label(input_panel, "Algorithm Inputs", size=13,
+                   bold=True).pack(anchor="w")
+        make_label(input_panel, "Enter the required values below.",
+                   fg=MUTED).pack(anchor="w", pady=(4, 15))
+
+        self.fields_frame = tk.Frame(input_panel, bg=PANEL)
+        self.fields_frame.pack(fill="both", expand=True)
+
+        actions = tk.Frame(input_panel, bg=PANEL)
+        actions.pack(fill="x", pady=(15, 0))
+        self.run_button = app.button(actions, "Run Algorithm", self.run)
+        self.run_button.pack(side="left")
+        app.button(actions, "Reset", self.reset,
+                   primary=False).pack(side="left", padx=(9, 0))
+
+        make_label(output_panel, "Execution Results", size=13,
+                   bold=True).pack(anchor="w")
+        make_label(output_panel, "Algorithm output will appear here.",
+                   fg=MUTED).pack(anchor="w", pady=(4, 15))
+
+        frame, self.output = scrolled_text(output_panel)
+        frame.pack(fill="both", expand=True)
+        set_output(self.output, "Waiting for execution...")
+
+        output_actions = tk.Frame(output_panel, bg=PANEL)
+        output_actions.pack(fill="x", pady=(12, 0))
+        app.button(output_actions, "Copy Results", self.copy,
+                   primary=False).pack(side="left")
+        app.button(output_actions, "Clear",
+                   lambda: set_output(self.output, ""),
+                   primary=False).pack(side="left", padx=(9, 0))
+
+        self.render_fields()
+
+    def render_fields(self):
+        for child in self.fields_frame.winfo_children():
+            child.destroy()
+        self.getters.clear()
+
+        _, fields = self.operations[self.selector.get()]
+        first_widget = None
+
+        for field in fields:
+            box = tk.Frame(self.fields_frame, bg=PANEL)
+            box.pack(fill="x", pady=(0, 12))
+
+            if field.type == "bool":
+                var = tk.BooleanVar(value=field.default.lower() in TRUE_VALUES)
+                widget = tk.Checkbutton(
+                    box, text=field.label, variable=var, bg=PANEL,
+                    fg=SUBTLE, selectcolor=INPUT_BG, activebackground=PANEL,
+                    activeforeground=TEXT, font=(FONT, 9, "bold"),
+                    cursor="hand2", bd=0, highlightthickness=0,
+                )
+                widget.pack(anchor="w")
+                self.getters[field.key] = lambda v=var: str(v.get())
+            else:
+                make_label(box, field.label, fg=SUBTLE, bold=True).pack(
+                    anchor="w", pady=(0, 6))
+
+                if field.type in {"multiline", "strings"}:
+                    widget = tk.Text(
+                        box, height=5, bg=INPUT_BG, fg=TEXT,
+                        insertbackground="white", relief="flat", wrap="word",
+                        font=(MONO, 10), padx=10, pady=9,
+                    )
+                    widget.insert("1.0", field.default)
+                    widget.bind("<Control-Return>",
+                                lambda _e: self.run() or "break")
+                    self.getters[field.key] = (
+                        lambda w=widget: w.get("1.0", "end-1c"))
+                    widget.pack(fill="x")
+                else:
+                    widget = tk.Entry(
+                        box, bg=INPUT_BG, fg=TEXT, insertbackground="white",
+                        relief="flat", font=(FONT, 10),
+                    )
+                    widget.insert(0, field.default)
+                    widget.bind("<Return>", lambda _e: self.run())
+                    self.getters[field.key] = widget.get
+                    widget.pack(fill="x", ipady=9)
+
+            first_widget = first_widget or widget
+
+        if first_widget is not None:
+            first_widget.focus_set()
+
+    # -- actions -----------------------------------------------------------
+    def collect_arguments(self, fields):
+        arguments = []
+        for field in fields:
+            try:
+                arguments.append(
+                    parse_value(self.getters[field.key](), field.type))
+            except ValueError as error:
+                raise ValueError(f"{field.label}: {error}") from None
+        return arguments
+
+    def run(self):
+        if str(self.run_button["state"]) == "disabled":
+            return
+
+        function, fields = self.operations[self.selector.get()]
+        try:
+            arguments = self.collect_arguments(fields)
+        except ValueError as error:
+            set_output(self.output, f"ValueError: {error}", is_error=True)
+            return
+
+        self.run_button.configure(state="disabled", text="Running…")
+        set_output(self.output, "Running…")
+
+        def done(result):
+            self._finish()
+            set_output(self.output, format_result(result))
+
+        def failed(error):
+            self._finish()
+            set_output(self.output, f"{type(error).__name__}: {error}",
+                       is_error=True)
+
+        self.app.run_in_background(lambda: function(*arguments), done, failed)
+
+    def _finish(self):
+        if self.run_button.winfo_exists():
+            self.run_button.configure(state="normal", text="Run Algorithm")
+
+    def reset(self):
+        self.render_fields()
+        set_output(self.output, "Waiting for execution...")
+
+    def copy(self):
+        self.app.copy_to_clipboard(self.output.get("1.0", "end-1c"))
+
+
+# --------------------------------------------------------------------------
+# Main application
+# --------------------------------------------------------------------------
 class BioKitGUI:
     """Main BioKit desktop application."""
 
     def __init__(self, root):
         self.root = root
         self.root.title("BioKit | Bioinformatics Toolkit")
-        self.root.geometry("1250x820")
-        self.root.minsize(1050, 700)
+        self.root.minsize(1200, 750)
         self.root.configure(bg=BG)
+        self._maximize()
 
-        self.current_page = None
         self.nav_buttons = {}
+        self.active_key = None
+        self.sidebar_collapsed = False
         self.current_report = ""
+        self._tasks = queue.Queue()
 
         self._configure_styles()
         self._build_layout()
         self.show_dashboard()
+        self._poll_tasks()
 
-    # Configure the application styles.
+    def _maximize(self):
+        try:
+            self.root.state("zoomed")  # Windows / some macOS builds
+        except tk.TclError:
+            try:
+                self.root.attributes("-zoomed", True)  # most Linux WMs
+            except tk.TclError:
+                pass
+
+    # -- background work ---------------------------------------------------
+    def run_in_background(self, work, on_done, on_error):
+        """Run `work()` in a thread; deliver the result on the Tk thread."""
+        def target():
+            try:
+                result = work()
+            except Exception as error:  # noqa: BLE001 - shown to the user
+                self._tasks.put((on_error, error))
+            else:
+                self._tasks.put((on_done, result))
+
+        threading.Thread(target=target, daemon=True).start()
+
+    def _poll_tasks(self):
+        try:
+            while True:
+                callback, payload = self._tasks.get_nowait()
+                callback(payload)
+        except queue.Empty:
+            pass
+        self.root.after(50, self._poll_tasks)
+
+    # -- styling -----------------------------------------------------------
     def _configure_styles(self):
         style = ttk.Style()
         style.theme_use("clam")
 
         style.configure(
-            "Bio.TCombobox",
-            fieldbackground=INPUT_BG,
-            background=PANEL_LIGHT,
-            foreground=TEXT,
-            arrowcolor=MUTED,
-            borderwidth=0,
-            padding=10
-        )
+            "Bio.TCombobox", fieldbackground=INPUT_BG, background=PANEL_LIGHT,
+            foreground=TEXT, arrowcolor=MUTED, borderwidth=0, padding=10)
         style.map(
             "Bio.TCombobox",
             fieldbackground=[("readonly", INPUT_BG)],
-            foreground=[("readonly", TEXT)]
-        )
-
+            foreground=[("readonly", TEXT)],
+            selectbackground=[("readonly", INPUT_BG)],
+            selectforeground=[("readonly", TEXT)])
         style.configure(
-            "Bio.Vertical.TScrollbar",
-            background=PANEL_LIGHT,
-            troughcolor=BG,
-            bordercolor=BG,
-            arrowcolor=MUTED
-        )
+            "Bio.Vertical.TScrollbar", background=PANEL_LIGHT,
+            troughcolor=INPUT_BG, bordercolor=INPUT_BG, arrowcolor=MUTED)
 
-    # Build the persistent sidebar and main content area.
+        # Theme the combobox drop-down list.
+        self.root.option_add("*TCombobox*Listbox.background", INPUT_BG)
+        self.root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", BLUE)
+        self.root.option_add("*TCombobox*Listbox.font", (FONT, 10))
+
+    # -- reusable widgets --------------------------------------------------
+    def panel(self, parent, padding=20):
+        return tk.Frame(
+            parent, bg=PANEL, padx=padding, pady=padding,
+            highlightthickness=1, highlightbackground=BORDER)
+
+    def button(self, parent, text, command, primary=True):
+        normal = BLUE if primary else PANEL_LIGHT
+        return tk.Button(
+            parent, text=text, command=command,
+            bg=normal, fg="white" if primary else SUBTLE,
+            activebackground=BLUE_HOVER if primary else BORDER,
+            activeforeground="white", disabledforeground=MUTED,
+            relief="flat", bd=0, cursor="hand2",
+            font=(FONT, 9, "bold"), padx=18, pady=10)
+
+    def copy_to_clipboard(self, value):
+        if value.strip():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+
+    # -- layout ------------------------------------------------------------
     def _build_layout(self):
-        self.sidebar = tk.Frame(self.root, bg=SIDEBAR, width=245)
+        self.sidebar = tk.Frame(self.root, bg=SIDEBAR, width=SIDEBAR_WIDTH)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
@@ -247,820 +668,364 @@ class BioKitGUI:
 
         self._build_sidebar()
 
-    # Build sidebar navigation.
+    def toggle_sidebar(self):
+        self.sidebar_collapsed = not self.sidebar_collapsed
+        self._build_sidebar()
+        if self.active_key:
+            self._set_active(self.active_key)
+
     def _build_sidebar(self):
-        brand = tk.Frame(self.sidebar, bg=SIDEBAR, padx=22, pady=25)
+        collapsed = self.sidebar_collapsed
+        for child in self.sidebar.winfo_children():
+            child.destroy()
+        self.nav_buttons = {}
+        self.sidebar.configure(
+            width=SIDEBAR_COLLAPSED if collapsed else SIDEBAR_WIDTH)
+
+        brand = tk.Frame(self.sidebar, bg=SIDEBAR,
+                         padx=14 if collapsed else 22, pady=18)
         brand.pack(fill="x")
 
         logo = tk.Label(
-            brand,
-            text="B",
-            bg=BLUE,
-            fg="white",
-            font=("Segoe UI", 19, "bold"),
-            width=2,
-            height=1
-        )
-        logo.pack(side="left", padx=(0, 11))
+            brand, text="B", bg=BLUE, fg="white",
+            font=(FONT, 19, "bold"), width=2, height=1)
+        toggle = tk.Button(
+            brand, text="»" if collapsed else "«",
+            command=self.toggle_sidebar, bg=PANEL_LIGHT, fg=SUBTLE,
+            activebackground=BORDER, activeforeground="white",
+            relief="flat", bd=0, cursor="hand2",
+            font=(FONT, 11, "bold"), width=3, pady=4)
+        Tooltip(toggle, "Expand sidebar" if collapsed else "Collapse sidebar")
 
-        brand_text = tk.Frame(brand, bg=SIDEBAR)
-        brand_text.pack(side="left")
+        if collapsed:
+            logo.pack()
+            toggle.pack(fill="x", pady=(12, 0))
+        else:
+            logo.pack(side="left", padx=(0, 11))
+            toggle.pack(side="right")
+            brand_text = tk.Frame(brand, bg=SIDEBAR)
+            brand_text.pack(side="left")
+            make_label(brand_text, "BioKit", size=19, bold=True).pack(
+                anchor="w")
+            make_label(brand_text, "BIOINFORMATICS TOOLKIT", fg=MUTED,
+                       size=7, bold=True).pack(anchor="w")
 
-        tk.Label(
-            brand_text,
-            text="BioKit",
-            bg=SIDEBAR,
-            fg=TEXT,
-            font=("Segoe UI", 19, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            brand_text,
-            text="BIOINFORMATICS TOOLKIT",
-            bg=SIDEBAR,
-            fg=MUTED,
-            font=("Segoe UI", 7, "bold")
-        ).pack(anchor="w")
+        if not collapsed:
+            footer = tk.Frame(self.sidebar, bg=SIDEBAR, padx=20, pady=12)
+            footer.pack(side="bottom", fill="x")
+            make_label(footer, "BIOKIT DESKTOP", fg=MUTED, size=8,
+                       bold=True).pack(anchor="w")
+            make_label(footer, "Python Standard Library", fg=DIM,
+                       size=8).pack(anchor="w", pady=(4, 0))
+            tk.Frame(self.sidebar, bg=BORDER, height=1).pack(
+                side="bottom", fill="x", padx=18)
 
         self._sidebar_section("WORKSPACE")
-
-        self._add_nav_button(
-            "Overview",
-            "dashboard",
-            self.show_dashboard
-        )
+        self._add_nav_button("Overview", "dashboard", self.show_dashboard,
+                             icon="⌂")
 
         self._sidebar_section("ALGORITHMS")
-
         for section in OPERATIONS:
             self._add_nav_button(
-                section,
-                section,
-                lambda name=section: self.show_lab(name)
-            )
+                section, section, lambda name=section: self.show_lab(name),
+                icon=section.split(" - ")[0])
 
         self._sidebar_section("TOOLS")
+        self._add_nav_button("Analysis Pipeline", "pipeline",
+                             self.show_pipeline, icon="◆")
 
-        self._add_nav_button(
-            "Analysis Pipeline",
-            "pipeline",
-            self.show_pipeline
-        )
 
-        spacer = tk.Frame(self.sidebar, bg=SIDEBAR)
-        spacer.pack(fill="both", expand=True)
-
-        tk.Frame(
-            self.sidebar,
-            bg=BORDER,
-            height=1
-        ).pack(fill="x", padx=18)
-
-        footer = tk.Frame(self.sidebar, bg=SIDEBAR, padx=20, pady=18)
-        footer.pack(fill="x")
-
-        tk.Label(
-            footer,
-            text="BIOKIT DESKTOP",
-            bg=SIDEBAR,
-            fg=MUTED,
-            font=("Segoe UI", 8, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            footer,
-            text="Python Standard Library",
-            bg=SIDEBAR,
-            fg="#64748B",
-            font=("Segoe UI", 8)
-        ).pack(anchor="w", pady=(4, 0))
-
-    # Add a sidebar section label.
     def _sidebar_section(self, title):
-        tk.Label(
-            self.sidebar,
-            text=title,
-            bg=SIDEBAR,
-            fg="#64748B",
-            font=("Segoe UI", 8, "bold")
-        ).pack(anchor="w", padx=23, pady=(19, 8))
+        if self.sidebar_collapsed:
+            tk.Frame(self.sidebar, bg=BORDER, height=1).pack(
+                fill="x", padx=16, pady=(14, 6))
+        else:
+            make_label(self.sidebar, title, fg=DIM, size=8, bold=True).pack(
+                anchor="w", padx=23, pady=(14, 6))
 
-    # Add a navigation button.
-    def _add_nav_button(self, label, key, command):
+    def _nav_font(self, active):
+        size = 11 if self.sidebar_collapsed else 10
+        return (FONT, size, "bold" if active else "normal")
+
+    def _add_nav_button(self, label, key, command, icon=""):
+        collapsed = self.sidebar_collapsed
         button = tk.Button(
-            self.sidebar,
-            text="   " + label,
-            command=command,
-            anchor="w",
-            bg=SIDEBAR,
-            fg=MUTED,
-            activebackground=PANEL_LIGHT,
-            activeforeground=TEXT,
-            relief="flat",
-            bd=0,
-            cursor="hand2",
-            font=("Segoe UI", 9),
-            padx=12,
-            pady=11
-        )
+            self.sidebar, text=icon if collapsed else "   " + label,
+            command=command, anchor="center" if collapsed else "w",
+            bg=SIDEBAR, fg=MUTED, activebackground=PANEL_LIGHT,
+            activeforeground=TEXT, relief="flat", bd=0, cursor="hand2",
+            font=self._nav_font(False), padx=12, pady=8)
         button.pack(fill="x", padx=11, pady=2)
+
+        button.bind("<Enter>", lambda _e: self._hover_nav(key, True), add="+")
+        button.bind("<Leave>", lambda _e: self._hover_nav(key, False), add="+")
+        if collapsed:
+            Tooltip(button, label)
         self.nav_buttons[key] = button
 
-    # Highlight the active sidebar item.
+    def _hover_nav(self, key, entering):
+        button = self.nav_buttons.get(key)
+        if button is not None and key != self.active_key:
+            button.configure(
+                bg=PANEL if entering else SIDEBAR,
+                fg=TEXT if entering else MUTED)
+
     def _set_active(self, key):
+        self.active_key = key
         for name, button in self.nav_buttons.items():
             if name == key:
-                button.configure(
-                    bg="#1D3A64",
-                    fg="#93C5FD",
-                    font=("Segoe UI", 9, "bold")
-                )
+                button.configure(bg=ACTIVE_BG, fg=ACTIVE_FG,
+                                 font=self._nav_font(True))
             else:
-                button.configure(
-                    bg=SIDEBAR,
-                    fg=MUTED,
-                    font=("Segoe UI", 9)
-                )
+                button.configure(bg=SIDEBAR, fg=MUTED,
+                                 font=self._nav_font(False))
 
-    # Clear the main content area.
-    def _clear_content(self):
+    def _new_page(self, key, title, subtitle):
+        """Clear the content area and draw a standard page header."""
+        self._set_active(key)
         for widget in self.content.winfo_children():
             widget.destroy()
 
-    # Create a standard page heading.
-    def _page_header(self, title, subtitle):
         header = tk.Frame(self.content, bg=BG)
         header.pack(fill="x", padx=34, pady=(28, 22))
+        make_label(header, title, size=22, bold=True).pack(anchor="w")
+        make_label(header, subtitle, fg=MUTED, size=10).pack(
+            anchor="w", pady=(5, 0))
 
-        tk.Label(
-            header,
-            text=title,
-            bg=BG,
-            fg=TEXT,
-            font=("Segoe UI", 22, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            header,
-            text=subtitle,
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 10)
-        ).pack(anchor="w", pady=(5, 0))
-
-    # Create a styled panel.
-    def _panel(self, parent, padding=20):
-        return tk.Frame(
-            parent,
-            bg=PANEL,
-            padx=padding,
-            pady=padding,
-            highlightthickness=1,
-            highlightbackground=BORDER
-        )
-
-    # Create a styled button.
-    def _button(self, parent, text, command, primary=True):
-        return tk.Button(
-            parent,
-            text=text,
-            command=command,
-            bg=BLUE if primary else PANEL_LIGHT,
-            fg="white" if primary else "#CBD5E1",
-            activebackground=BLUE_HOVER if primary else "#263954",
-            activeforeground="white",
-            relief="flat",
-            bd=0,
-            cursor="hand2",
-            font=("Segoe UI", 9, "bold"),
-            padx=18,
-            pady=10
-        )
-
-    # Create a dashboard statistic card.
+    # -- dashboard ---------------------------------------------------------
     def _stat_card(self, parent, title, value, description):
-        card = self._panel(parent, 17)
+        card = self.panel(parent, 17)
         card.pack(side="left", fill="both", expand=True, padx=(0, 12))
+        make_label(card, title.upper(), fg=MUTED, size=8,
+                   bold=True).pack(anchor="w")
+        make_label(card, value, size=25, bold=True).pack(
+            anchor="w", pady=(8, 2))
+        make_label(card, description, fg=MUTED, size=8).pack(anchor="w")
 
-        tk.Label(
-            card,
-            text=title.upper(),
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 8, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            card,
-            text=value,
-            bg=PANEL,
-            fg=TEXT,
-            font=("Segoe UI", 25, "bold")
-        ).pack(anchor="w", pady=(8, 2))
-
-        tk.Label(
-            card,
-            text=description,
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 8)
-        ).pack(anchor="w")
-
-    # Display the main dashboard.
     def show_dashboard(self):
-        self._set_active("dashboard")
-        self._clear_content()
-        self._page_header(
-            "Dashboard",
-            "Welcome to BioKit — your bioinformatics algorithms workspace."
-        )
+        self._new_page(
+            "dashboard", "Dashboard",
+            "Welcome to BioKit — your Bioinformatics Algorithms Workspace")
 
-        stats = tk.Frame(self.content, bg=BG)
-        stats.pack(fill="x", padx=34)
+        scroll = ScrollableFrame(self.content)
+        scroll.pack(fill="both", expand=True, padx=(34, 12), pady=(0, 10))
 
-        total_operations = sum(len(items) for items in OPERATIONS.values())
+        stats = tk.Frame(scroll.inner, bg=BG)
+        stats.pack(fill="x")
 
-        self._stat_card(
-            stats, "Algorithms", str(total_operations),
-            "Available operations"
-        )
-        self._stat_card(
-            stats, "Laboratories", str(len(OPERATIONS)),
-            "Algorithm categories"
-        )
-        self._stat_card(
-            stats, "Tools", "3",
-            "GUI, CLI and REPL"
-        )
+        total = sum(len(items) for items in OPERATIONS.values())
+        self._stat_card(stats, "Algorithms", str(total), "Available operations")
+        self._stat_card(stats, "Laboratories", str(len(OPERATIONS)),
+                        "Algorithm categories")
+        self._stat_card(stats, "Tools", "3", "GUI, CLI and REPL")
 
-        section_header = tk.Frame(self.content, bg=BG)
-        section_header.pack(fill="x", padx=34, pady=(30, 15))
+        section_header = tk.Frame(scroll.inner, bg=BG)
+        section_header.pack(fill="x", pady=(26, 14))
+        make_label(section_header, "Explore Algorithms", size=14,
+                   bold=True).pack(side="left")
+        make_label(section_header, "SELECT A CATEGORY", fg=MUTED, size=8,
+                   bold=True).pack(side="right")
+
+        container = tk.Frame(scroll.inner, bg=BG)
+        container.pack(fill="both", expand=True, pady=(0, 10))
+        for column in range(CARD_COLUMNS):
+            container.grid_columnconfigure(column, weight=1, uniform="cards")
+
+        for index, (name, operations) in enumerate(OPERATIONS.items()):
+            self._section_card(container, index, name, len(operations))
+
+    def _section_card(self, container, index, name, count):
+        card = tk.Frame(
+            container, bg=PANEL, padx=19, pady=16,
+            highlightthickness=1, highlightbackground=BORDER, cursor="hand2")
+        card.grid(
+            row=index // CARD_COLUMNS, column=index % CARD_COLUMNS,
+            sticky="nsew",
+            padx=(0, 12) if index % CARD_COLUMNS < CARD_COLUMNS - 1 else 0,
+            pady=(0, 12))
 
         tk.Label(
-            section_header,
-            text="Explore Algorithms",
-            bg=BG,
-            fg=TEXT,
-            font=("Segoe UI", 14, "bold")
-        ).pack(side="left")
+            card, text=f"{index + 1:02d}", bg=PANEL_LIGHT, fg=ACCENT,
+            font=(FONT, 10, "bold"), padx=10, pady=6).pack(anchor="w")
+        make_label(card, name, size=12, bold=True).pack(
+            anchor="w", pady=(12, 4))
+        make_label(card, SECTION_DESCRIPTIONS.get(name, ""), fg=MUTED,
+                   wraplength=230, justify="left").pack(anchor="w")
+        make_label(card, f"{count} algorithms   →", fg=ACCENT,
+                   bold=True).pack(anchor="w", pady=(13, 0))
 
-        tk.Label(
-            section_header,
-            text="SELECT A CATEGORY",
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 8, "bold")
-        ).pack(side="right")
+        # Make the whole card clickable, with a hover highlight.
+        for widget in card.winfo_children():
+            widget.configure(cursor="hand2")
+        bind_recursive(card, "<Button-1>", lambda _e: self.show_lab(name))
+        card.bind("<Enter>", lambda _e: card.configure(
+            highlightbackground=BLUE))
+        card.bind("<Leave>", lambda _e: card.configure(
+            highlightbackground=BORDER))
 
-        cards_container = tk.Frame(self.content, bg=BG)
-        cards_container.pack(fill="both", expand=True, padx=34, pady=(0, 25))
-
-        descriptions = {
-            "1 - DNA": "Sequence analysis and DNA operations.",
-            "2 - DNA Processing": "Transcription, translation and PCR.",
-            "3 - Brute Force PDP": "Brute-force partial digest problem.",
-            "4 - Branch & Bound PDP": "Optimized partial digest algorithms.",
-            "5 - Motif Scoring": "Profiles, consensus and motif scoring.",
-            "6 - Motif Search": "Search and identify DNA motifs.",
-            "7 - Genome Rearrangements": "Permutation and reversal algorithms."
-        }
-
-        sections = list(OPERATIONS.items())
-
-        for index, (name, operations) in enumerate(sections):
-            row = index // 2
-            column = index % 2
-
-            card = tk.Frame(
-                cards_container,
-                bg=PANEL,
-                padx=19,
-                pady=16,
-                highlightthickness=1,
-                highlightbackground=BORDER,
-                cursor="hand2"
-            )
-            card.grid(
-                row=row,
-                column=column,
-                sticky="nsew",
-                padx=(0, 12) if column == 0 else (0, 0),
-                pady=(0, 12)
-            )
-
-            tk.Label(
-                card,
-                text=f"{index + 1:02d}",
-                bg=PANEL_LIGHT,
-                fg="#60A5FA",
-                font=("Segoe UI", 10, "bold"),
-                padx=10,
-                pady=6
-            ).pack(anchor="w")
-
-            tk.Label(
-                card,
-                text=name,
-                bg=PANEL,
-                fg=TEXT,
-                font=("Segoe UI", 12, "bold")
-            ).pack(anchor="w", pady=(12, 4))
-
-            tk.Label(
-                card,
-                text=descriptions[name],
-                bg=PANEL,
-                fg=MUTED,
-                font=("Segoe UI", 9),
-                wraplength=360,
-                justify="left"
-            ).pack(anchor="w")
-
-            tk.Label(
-                card,
-                text=f"{len(operations)} algorithms   →",
-                bg=PANEL,
-                fg="#60A5FA",
-                font=("Segoe UI", 9, "bold")
-            ).pack(anchor="w", pady=(13, 0))
-
-            callback = lambda n=name: self.show_lab(n)
-
-            for widget in card.winfo_children():
-                widget.bind("<Button-1>", lambda event, cb=callback: cb())
-
-            card.bind("<Button-1>", lambda event, cb=callback: cb())
-
-        cards_container.grid_columnconfigure(0, weight=1)
-        cards_container.grid_columnconfigure(1, weight=1)
-
-    # Display one algorithm category and its operations.
+    # -- lab page ----------------------------------------------------------
     def show_lab(self, section):
-        self._set_active(section)
-        self._clear_content()
-
-        operations = OPERATIONS[section]
-
-        self._page_header(
-            section,
-            f"Explore and execute algorithms in {section}."
-        )
-
+        self._new_page(section, section,
+                       f"Explore and execute algorithms in {section}.")
         body = tk.Frame(self.content, bg=BG)
         body.pack(fill="both", expand=True, padx=34, pady=(0, 25))
+        LabPage(self, body, section)
 
-        selector_panel = self._panel(body)
-        selector_panel.pack(fill="x")
-
-        tk.Label(
-            selector_panel,
-            text="SELECT ALGORITHM",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 8, "bold")
-        ).pack(anchor="w", pady=(0, 9))
-
-        selector = ttk.Combobox(
-            selector_panel,
-            values=list(operations.keys()),
-            state="readonly",
-            style="Bio.TCombobox",
-            font=("Segoe UI", 10)
-        )
-        selector.pack(fill="x")
-        selector.current(0)
-
-        workspace = tk.Frame(body, bg=BG)
-        workspace.pack(fill="both", expand=True, pady=(15, 0))
-
-        input_panel = self._panel(workspace)
-        input_panel.pack(side="left", fill="both", expand=True, padx=(0, 12))
-
-        output_panel = self._panel(workspace)
-        output_panel.pack(side="left", fill="both", expand=True)
-
-        tk.Label(
-            input_panel,
-            text="Algorithm Inputs",
-            bg=PANEL,
-            fg=TEXT,
-            font=("Segoe UI", 13, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            input_panel,
-            text="Enter the required values below.",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 9)
-        ).pack(anchor="w", pady=(4, 15))
-
-        fields_frame = tk.Frame(input_panel, bg=PANEL)
-        fields_frame.pack(fill="both", expand=True)
-
-        field_widgets = {}
-
-        def render_fields(_event=None):
-            for child in fields_frame.winfo_children():
-                child.destroy()
-
-            field_widgets.clear()
-            _, fields = operations[selector.get()]
-
-            for label, key, field_type, default in fields:
-                field_box = tk.Frame(fields_frame, bg=PANEL)
-                field_box.pack(fill="x", pady=(0, 12))
-
-                tk.Label(
-                    field_box,
-                    text=label,
-                    bg=PANEL,
-                    fg="#CBD5E1",
-                    font=("Segoe UI", 9, "bold")
-                ).pack(anchor="w", pady=(0, 6))
-
-                if field_type == "multiline":
-                    widget = tk.Text(
-                        field_box,
-                        height=5,
-                        bg=INPUT_BG,
-                        fg=TEXT,
-                        insertbackground="white",
-                        relief="flat",
-                        wrap="word",
-                        font=("Consolas", 10),
-                        padx=10,
-                        pady=9
-                    )
-                    widget.insert("1.0", default)
-                else:
-                    widget = tk.Entry(
-                        field_box,
-                        bg=INPUT_BG,
-                        fg=TEXT,
-                        insertbackground="white",
-                        relief="flat",
-                        font=("Segoe UI", 10)
-                    )
-                    widget.insert(0, default)
-
-                widget.pack(fill="x", ipady=9)
-                field_widgets[key] = (widget, field_type)
-
-            fields_frame.update_idletasks()
-
-        tk.Label(
-            output_panel,
-            text="Execution Results",
-            bg=PANEL,
-            fg=TEXT,
-            font=("Segoe UI", 13, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            output_panel,
-            text="Algorithm output will appear here.",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 9)
-        ).pack(anchor="w", pady=(4, 15))
-
-        output = tk.Text(
-            output_panel,
-            bg=INPUT_BG,
-            fg=TEXT,
-            insertbackground="white",
-            relief="flat",
-            wrap="word",
-            font=("Consolas", 10),
-            padx=12,
-            pady=12
-        )
-        output.pack(fill="both", expand=True)
-        output.insert("1.0", "Waiting for execution...")
-        output.configure(state="disabled")
-
-        def run_operation():
-            try:
-                function, fields = operations[selector.get()]
-                arguments = []
-
-                for _label, key, field_type, _default in fields:
-                    widget, actual_type = field_widgets[key]
-
-                    raw = (
-                        widget.get("1.0", "end-1c")
-                        if isinstance(widget, tk.Text)
-                        else widget.get()
-                    )
-
-                    arguments.append(parse_value(raw, actual_type))
-
-                result = function(*arguments)
-                self._show_output(output, result)
-
-            except Exception as error:
-                self._show_output(
-                    output,
-                    f"{type(error).__name__}: {error}",
-                    is_error=True
-                )
-
-        def clear_inputs():
-            render_fields()
-            self._show_output(output, "Waiting for execution...")
-
-        selector.bind("<<ComboboxSelected>>", render_fields)
-        render_fields()
-
-        actions = tk.Frame(input_panel, bg=PANEL)
-        actions.pack(fill="x", pady=(15, 0))
-
-        self._button(
-            actions,
-            "Run Algorithm",
-            run_operation
-        ).pack(side="left")
-
-        self._button(
-            actions,
-            "Reset",
-            clear_inputs,
-            primary=False
-        ).pack(side="left", padx=(9, 0))
-
-        output_actions = tk.Frame(output_panel, bg=PANEL)
-        output_actions.pack(fill="x", pady=(12, 0))
-
-        self._button(
-            output_actions,
-            "Copy Results",
-            lambda: self._copy_output(output),
-            primary=False
-        ).pack(side="left")
-
-        self._button(
-            output_actions,
-            "Clear",
-            lambda: self._show_output(output, ""),
-            primary=False
-        ).pack(side="left", padx=(9, 0))
-
-    # Copy output text to the clipboard.
-    def _copy_output(self, widget):
-        value = widget.get("1.0", "end-1c")
-
-        if not value.strip():
-            return
-
-        self.root.clipboard_clear()
-        self.root.clipboard_append(value)
-        self.root.update()
-
-    # Build the integrated pipeline page.
+    # -- pipeline page -----------------------------------------------------
     def show_pipeline(self):
-        self._set_active("pipeline")
-        self._clear_content()
-
-        self._page_header(
-            "Analysis Pipeline",
-            "Generate an integrated bioinformatics analysis report."
-        )
+        self._new_page(
+            "pipeline", "Analysis Pipeline",
+            "Generate an integrated bioinformatics analysis report.")
 
         body = tk.Frame(self.content, bg=BG)
         body.pack(fill="both", expand=True, padx=34, pady=(0, 25))
 
-        settings = self._panel(body)
+        settings = self.panel(body)
         settings.pack(fill="x")
-
-        tk.Label(
-            settings,
-            text="Pipeline Configuration",
-            bg=PANEL,
-            fg=TEXT,
-            font=("Segoe UI", 13, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            settings,
-            text="Choose a FASTA file and configure your analysis.",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 9)
-        ).pack(anchor="w", pady=(4, 16))
+        make_label(settings, "Pipeline Configuration", size=13,
+                   bold=True).pack(anchor="w")
+        make_label(settings, "Choose a FASTA file and configure your analysis.",
+                   fg=MUTED).pack(anchor="w", pady=(4, 16))
 
         self.pipeline_path = tk.StringVar()
-        self.pipeline_enzyme = tk.StringVar(value="GAATTC")
-        self.pipeline_offset = tk.StringVar(value="1")
-        self.pipeline_motif = tk.StringVar(value="4")
-        self.pipeline_window = tk.StringVar(value="20")
+        self.pipeline_vars = {
+            key: tk.StringVar(value=default)
+            for _label, key, default in PIPELINE_FIELDS
+        }
 
-        self._add_file_field(settings, "FASTA File", self.pipeline_path)
-        self._add_entry_field(settings, "Restriction Enzyme", self.pipeline_enzyme)
-        self._add_entry_field(settings, "Cut Offset", self.pipeline_offset)
-        self._add_entry_field(settings, "Motif Length", self.pipeline_motif)
-        self._add_entry_field(settings, "Window Size", self.pipeline_window)
+        self._form_row(settings, "FASTA File", self.pipeline_path,
+                       browse=self._browse_fasta)
+        for label, key, _default in PIPELINE_FIELDS:
+            self._form_row(settings, label, self.pipeline_vars[key])
 
         actions = tk.Frame(settings, bg=PANEL)
         actions.pack(fill="x", pady=(16, 0))
+        self.generate_button = self.button(
+            actions, "Generate Report", self._run_pipeline)
+        self.generate_button.pack(side="left")
+        self.button(actions, "Export Report", self._save_report,
+                    primary=False).pack(side="left", padx=(9, 0))
 
-        self._button(
-            actions,
-            "Generate Report",
-            self._run_pipeline
-        ).pack(side="left")
-
-        self._button(
-            actions,
-            "Export Report",
-            self._save_report,
-            primary=False
-        ).pack(side="left", padx=(9, 0))
-
-        report_panel = self._panel(body)
+        report_panel = self.panel(body)
         report_panel.pack(fill="both", expand=True, pady=(16, 0))
+        make_label(report_panel, "Analysis Report", size=13,
+                   bold=True).pack(anchor="w", pady=(0, 12))
 
-        tk.Label(
-            report_panel,
-            text="Analysis Report",
-            bg=PANEL,
-            fg=TEXT,
-            font=("Segoe UI", 13, "bold")
-        ).pack(anchor="w", pady=(0, 12))
-
-        self.pipeline_output = tk.Text(
-            report_panel,
-            bg=INPUT_BG,
-            fg=TEXT,
-            insertbackground="white",
-            relief="flat",
-            wrap="word",
-            font=("Consolas", 9),
-            padx=12,
-            pady=12
-        )
-        self.pipeline_output.pack(fill="both", expand=True)
-
-        self._show_output(
-            self.pipeline_output,
-            "Select a FASTA file and generate a report."
-        )
-
+        frame, self.pipeline_output = scrolled_text(report_panel, font_size=9)
+        frame.pack(fill="both", expand=True)
+        set_output(self.pipeline_output,
+                   "Select a FASTA file and generate a report.")
         self.current_report = ""
 
-    # Add a labeled entry field to the pipeline.
-    def _add_entry_field(self, parent, label, variable):
+    def _form_row(self, parent, label, variable, browse=None):
         row = tk.Frame(parent, bg=PANEL)
         row.pack(fill="x", pady=5)
 
-        tk.Label(
-            row,
-            text=label,
-            width=21,
-            anchor="w",
-            bg=PANEL,
-            fg="#CBD5E1",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side="left")
-
+        make_label(row, label, fg=SUBTLE, bold=True, width=21,
+                   anchor="w").pack(side="left")
         tk.Entry(
-            row,
-            textvariable=variable,
-            bg=INPUT_BG,
-            fg=TEXT,
-            insertbackground="white",
-            relief="flat",
-            font=("Segoe UI", 10)
+            row, textvariable=variable, bg=INPUT_BG, fg=TEXT,
+            insertbackground="white", relief="flat", font=(FONT, 10),
         ).pack(side="left", fill="x", expand=True, ipady=9)
 
-    # Add a FASTA file selector.
-    def _add_file_field(self, parent, label, variable):
-        row = tk.Frame(parent, bg=PANEL)
-        row.pack(fill="x", pady=5)
+        if browse:
+            self.button(row, "Browse", browse, primary=False).pack(
+                side="left", padx=(9, 0))
 
-        tk.Label(
-            row,
-            text=label,
-            width=21,
-            anchor="w",
-            bg=PANEL,
-            fg="#CBD5E1",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side="left")
-
-        tk.Entry(
-            row,
-            textvariable=variable,
-            bg=INPUT_BG,
-            fg=TEXT,
-            insertbackground="white",
-            relief="flat",
-            font=("Segoe UI", 10)
-        ).pack(side="left", fill="x", expand=True, ipady=9)
-
-        self._button(
-            row,
-            "Browse",
-            self._browse_fasta,
-            primary=False
-        ).pack(side="left", padx=(9, 0))
-
-    # Select a FASTA file.
     def _browse_fasta(self):
         path = filedialog.askopenfilename(
             title="Select FASTA file",
-            filetypes=[
-                ("FASTA files", "*.fasta *.fa *.fna *.txt"),
-                ("All files", "*.*")
-            ]
-        )
-
+            filetypes=[("FASTA files", "*.fasta *.fa *.fna *.txt"),
+                       ("All files", "*.*")])
         if path:
             self.pipeline_path.set(path)
 
-    # Execute the integrated analysis pipeline.
+    def _pipeline_int(self, key, label):
+        raw = self.pipeline_vars[key].get().strip()
+        try:
+            return int(raw)
+        except ValueError:
+            raise ValueError(
+                f"{label}: expected a whole number, got {raw!r}") from None
+
     def _run_pipeline(self):
+        if str(self.generate_button["state"]) == "disabled":
+            return
+
         try:
             path = Path(self.pipeline_path.get()).expanduser()
-
             if not path.is_file():
-                raise FileNotFoundError(
-                    "Please select a valid FASTA file."
-                )
+                raise FileNotFoundError("Please select a valid FASTA file.")
 
-            report = run_pipeline(
+            kwargs = dict(
                 fasta_text=path.read_text(encoding="utf-8"),
-                enzyme=self.pipeline_enzyme.get().strip(),
-                cut_offset=int(self.pipeline_offset.get()),
-                motif_len=int(self.pipeline_motif.get()),
-                window=int(self.pipeline_window.get()),
-                input_label=path.name
+                enzyme=self.pipeline_vars["enzyme"].get().strip(),
+                cut_offset=self._pipeline_int("cut_offset", "Cut Offset"),
+                motif_len=self._pipeline_int("motif_len", "Motif Length"),
+                window=self._pipeline_int("window", "Window Size"),
+                input_label=path.name,
             )
+        except UnicodeDecodeError:
+            self._pipeline_failed(ValueError(
+                "The file is not valid UTF-8 text."))
+            return
+        except (OSError, ValueError) as error:
+            self._pipeline_failed(error)
+            return
 
-            self.current_report = str(report)
-            self._show_output(self.pipeline_output, report)
+        self.generate_button.configure(state="disabled", text="Generating…")
+        set_output(self.pipeline_output, "Generating report…")
+        self.run_in_background(
+            lambda: str(run_pipeline(**kwargs)),
+            self._pipeline_done, self._pipeline_failed)
 
-        except Exception as error:
-            self.current_report = ""
-            self._show_output(
-                self.pipeline_output,
-                f"{type(error).__name__}: {error}",
-                is_error=True
-            )
+    def _pipeline_done(self, report):
+        self._pipeline_reset_button()
+        self.current_report = report
+        set_output(self.pipeline_output, report)
 
-    # Export the generated report.
+    def _pipeline_failed(self, error):
+        self._pipeline_reset_button()
+        self.current_report = ""
+        set_output(self.pipeline_output,
+                   f"{type(error).__name__}: {error}", is_error=True)
+
+    def _pipeline_reset_button(self):
+        if self.generate_button.winfo_exists():
+            self.generate_button.configure(
+                state="normal", text="Generate Report")
+
     def _save_report(self):
         if not self.current_report:
             messagebox.showinfo(
-                "No Report",
-                "Generate a report before exporting it."
-            )
+                "No Report", "Generate a report before exporting it.")
             return
 
         path = filedialog.asksaveasfilename(
-            title="Export BioKit Report",
-            defaultextension=".txt",
+            title="Export BioKit Report", defaultextension=".txt",
             initialfile="biokit_report.txt",
-            filetypes=[
-                ("Text files", "*.txt"),
-                ("All files", "*.*")
-            ]
-        )
-
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
         if not path:
             return
 
         try:
-            Path(path).write_text(
-                self.current_report,
-                encoding="utf-8"
-            )
-
-            messagebox.showinfo(
-                "Export Successful",
-                "Your report has been saved successfully."
-            )
-
+            Path(path).write_text(self.current_report, encoding="utf-8")
         except OSError as error:
-            messagebox.showerror(
-                "Export Failed",
-                str(error)
-            )
-
-    # Display text in an output widget.
-    @staticmethod
-    def _show_output(widget, value, is_error=False):
-        widget.configure(
-            state="normal",
-            fg=DANGER if is_error else TEXT
-        )
-        widget.delete("1.0", "end")
-        widget.insert("1.0", str(value))
-        widget.configure(state="disabled")
+            messagebox.showerror("Export Failed", str(error))
+        else:
+            messagebox.showinfo(
+                "Export Successful", "Your report has been saved successfully.")
 
 
-# Launch the desktop application.
+# --------------------------------------------------------------------------
 def main():
+    """Launch the desktop application."""
+    try:  # Crisp text on high-DPI Windows displays.
+        from ctypes import windll
+        windll.shcore.SetProcessDpiAwareness(1)
+    except (ImportError, AttributeError, OSError):
+        pass
+
     root = tk.Tk()
     BioKitGUI(root)
     root.mainloop()

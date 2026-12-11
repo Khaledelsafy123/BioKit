@@ -509,18 +509,17 @@ Therefore, the project has no third-party runtime dependencies.
 
 | Component | Primary Owner | Secondary Reviewer |
 |---|---|---|
-| DNA | Khaled Elsafy | Ahmed Khaled |
-| DNA Processing | Ahmed Khaled | Mazen Hassan |
-| Brute Force PDP | Yousef Mansor | Khaled Elsafy |
-| Branch & Bound PDP | Mazen Hassan | Zeyad Mohamed |
-| Motif Scoring | Zeyad Mohamed | Ahmed Khaled |
-| Motif Search | Khaled Elsafy | Yousef Mansor |
-| Genome Rearrangements | Ahmed Khaled | Zeyad Mohamed |
+| 1.DNA | Khaled Elsafy | Ahmed Khaled |
+| 2.DNA Processing | Ahmed Khaled | Mazen Hassan |
+| 3.Brute Force PDP | Yousef Mansor | Khaled Elsafy |
+| 4.Branch & Bound PDP | Mazen Hassan | Zeyad Mohamed |
+| 5.Motif Scoring | Zeyad Mohamed | Ahmed Khaled |
+| 6.Motif Search | Khaled Elsafy | Yousef Mansor |
+| 7.Genome Rearrangements | Ahmed Khaled | Zeyad Mohamed |
 | REPL | Khaled Elsafy | Ahmed Khaled |
 | CLI | Mazen Hassan | Khaled Elsafy |
 | Pipeline | Yousef Mansor | Mazen Hassan |
 | Tests and Packaging | Zeyad Mohamed | Khaled Elsafy |
-| Tkinter GUI | Khaled Elsafy | Ahmed Khaled |
 
 ## 14. Final Notes
 
