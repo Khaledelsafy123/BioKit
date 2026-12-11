@@ -1,4 +1,4 @@
-<div align="center">
+ <div align="center">
 
 # 🧬 BioKit
 
@@ -70,6 +70,28 @@ If the package is installed, the GUI can also be launched using:
 ```bash
 biokit-gui
 ```
+
+### Download BioKit for Windows
+
+<blockquote>
+
+**Ready-to-use Windows Desktop Application**
+
+Download the pre-built BioKit application without installing Python or setting up the development environment.
+
+[**⬇️ Download BioKit v1.0.0 — Windows**](https://github.com/Khaledelsafy123/BioKit/releases/tag/v1.0.0)
+
+</blockquote>
+
+#### Installation
+
+1. Open the [BioKit v1.0.0 Release](https://github.com/Khaledelsafy123/BioKit/releases/tag/v1.0.0).
+2. Download `BioKit-Windows.zip` from the release assets.
+3. Extract the ZIP archive.
+4. Open the extracted `BioKit` folder.
+5. Double-click `BioKit.exe` to launch the application.
+
+**Note:** The Windows release includes the required application files. Keep the extracted folder structure intact when running the application.
 
 ## Integrated Analysis Pipeline
 
@@ -259,13 +281,13 @@ Developed as a team project for the Bioinformatics Algorithms course.
 
 | Component | Primary Owner | Secondary Reviewer |
 |---|---|---|
-| 1.DNA | Khaled Elsafy | Ahmed Khaled |
-| 2.DNA Processing | Ahmed Khaled | Mazen Hassan |
-| 3.Brute Force PDP | Yousef Mansor | Khaled Elsafy |
-| 4.Branch & Bound PDP | Mazen Hassan | Zeyad Mohamed |
-| 5.Motif Scoring | Zeyad Mohamed | Ahmed Khaled |
-| 6.Motif Search | Khaled Elsafy | Yousef Mansor |
-| 7.Genome Rearrangements | Ahmed Khaled | Zeyad Mohamed |
+| 1. DNA | Khaled Elsafy | Ahmed Khaled |
+| 2. DNA Processing | Ahmed Khaled | Mazen Hassan |
+| 3. Brute Force PDP | Yousef Mansor | Khaled Elsafy |
+| 4. Branch & Bound PDP | Mazen Hassan | Zeyad Mohamed |
+| 5. Motif Scoring | Zeyad Mohamed | Ahmed Khaled |
+| 6. Motif Search | Khaled Elsafy | Yousef Mansor |
+| 7. Genome Rearrangements | Ahmed Khaled | Zeyad Mohamed |
 | REPL | Khaled Elsafy | Ahmed Khaled |
 | CLI | Mazen Hassan | Khaled Elsafy |
 | Pipeline | Yousef Mansor | Mazen Hassan |
