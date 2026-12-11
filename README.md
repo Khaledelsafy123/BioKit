@@ -27,7 +27,7 @@ A Python-based bioinformatics toolkit that brings seven algorithmic topics toget
   <a href="#team"><img src="https://img.shields.io/badge/Team-4F46E5?style=for-the-badge" alt="Team"></a>
 </p>
 
- 
+---
 
 ## Overview
 
@@ -72,6 +72,26 @@ The GUI includes:
 - **Execution results:** dedicated output panel with copy and clear actions.
 - **Analysis Pipeline:** FASTA file selection, pipeline parameter configuration, report preview, and report export.
 
+### Download BioKit for Windows
+
+<p align="center">
+  <a href="https://github.com/Khaledelsafy123/BioKit/releases/tag/v1.0.0">
+    <img src="https://img.shields.io/badge/Download-BioKit%20for%20Windows-2563EB?style=for-the-badge&logo=windows&logoColor=white" alt="Download BioKit for Windows">
+  </a>
+</p>
+
+Download the pre-built Windows application without installing Python or configuring a development environment.
+
+**Installation:**
+
+1. Open the [BioKit v1.0.0 Release](https://github.com/Khaledelsafy123/BioKit/releases/tag/v1.0.0).
+2. Download `BioKit-Windows.zip` from the release assets.
+3. Extract the ZIP archive.
+4. Open the extracted folder.
+5. Double-click `BioKit.exe`.
+
+**Note:** Keep the extracted folder structure intact when running the application.
+
 ### Launch the GUI
 
 ```bash
@@ -83,28 +103,6 @@ If the package is installed, the GUI can also be launched using:
 ```bash
 biokit-gui
 ```
-
-### Download BioKit for Windows
-
-<blockquote>
-
-**Ready-to-use Windows Desktop Application**
-
-Download the pre-built BioKit application without installing Python or setting up the development environment.
-
-[**⬇️ Download BioKit v1.0.0 — Windows**](https://github.com/Khaledelsafy123/BioKit/releases/tag/v1.0.0)
-
-</blockquote>
-
-#### Installation
-
-1. Open the [BioKit v1.0.0 Release](https://github.com/Khaledelsafy123/BioKit/releases/tag/v1.0.0).
-2. Download `BioKit-Windows.zip` from the release assets.
-3. Extract the ZIP archive.
-4. Open the extracted `BioKit` folder.
-5. Double-click `BioKit.exe` to launch the application.
-
-**Note:** The Windows release includes the required application files. Keep the extracted folder structure intact when running the application.
 
 ## Integrated Analysis Pipeline
 
