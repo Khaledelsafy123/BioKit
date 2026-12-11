@@ -15,7 +15,19 @@ A Python-based bioinformatics toolkit that brings seven algorithmic topics toget
 </div>
 
 ---
-&#x20;\<p align="center">   \<a href="#overview">\<img src="[https://img.shields.io/badge/Overview-2563EB?style=for-the-badge](https://img.shields.io/badge/Overview-2563EB?style=for-the-badge)" alt="Overview">\</a>   \<a href="#features">\<img src="[https://img.shields.io/badge/Features-7C3AED?style=for-the-badge](https://img.shields.io/badge/Features-7C3AED?style=for-the-badge)" alt="Features">\</a>   \<a href="#algorithm-categories">\<img src="[https://img.shields.io/badge/Algorithms-0891B2?style=for-the-badge](https://img.shields.io/badge/Algorithms-0891B2?style=for-the-badge)" alt="Algorithms">\</a>   \<a href="#desktop-application">\<img src="[https://img.shields.io/badge/Desktop_App-0D9488?style=for-the-badge](https://img.shields.io/badge/Desktop_App-0D9488?style=for-the-badge)" alt="Desktop App">\</a>   \<a href="#installation">\<img src="[https://img.shields.io/badge/Installation-D97706?style=for-the-badge](https://img.shields.io/badge/Installation-D97706?style=for-the-badge)" alt="Installation">\</a>   \<a href="#usage">\<img src="[https://img.shields.io/badge/Usage-DB2777?style=for-the-badge](https://img.shields.io/badge/Usage-DB2777?style=for-the-badge)" alt="Usage">\</a>   \<a href="#project-structure">\<img src="[https://img.shields.io/badge/Structure-475569?style=for-the-badge](https://img.shields.io/badge/Structure-475569?style=for-the-badge)" alt="Structure">\</a>   \<a href="#team">\<img src="[https://img.shields.io/badge/Team-4F46E5?style=for-the-badge](https://img.shields.io/badge/Team-4F46E5?style=for-the-badge)" alt="Team">\</a> \</p>
+
+<p align="center">
+  <a href="#overview"><img src="https://img.shields.io/badge/Overview-2563EB?style=for-the-badge" alt="Overview"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Features-7C3AED?style=for-the-badge" alt="Features"></a>
+  <a href="#algorithm-categories"><img src="https://img.shields.io/badge/Algorithms-0891B2?style=for-the-badge" alt="Algorithms"></a>
+  <a href="#desktop-application"><img src="https://img.shields.io/badge/Desktop_App-0D9488?style=for-the-badge" alt="Desktop App"></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/Installation-D97706?style=for-the-badge" alt="Installation"></a>
+  <a href="#usage"><img src="https://img.shields.io/badge/Usage-DB2777?style=for-the-badge" alt="Usage"></a>
+  <a href="#project-structure"><img src="https://img.shields.io/badge/Structure-475569?style=for-the-badge" alt="Structure"></a>
+  <a href="#team"><img src="https://img.shields.io/badge/Team-4F46E5?style=for-the-badge" alt="Team"></a>
+</p>
+
+ 
 
 ## Overview
 
