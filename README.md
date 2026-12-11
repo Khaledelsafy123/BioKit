@@ -15,17 +15,16 @@ A Python-based bioinformatics toolkit that brings seven algorithmic topics toget
 </div>
 
 ---
-<p align="center">
-  <a href="#overview">Overview</a> •
-  <a href="#features">Features</a> •
-  <a href="#algorithm-categories">Algorithms</a> •
-  <a href="#desktop-application">GUI</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#usage">Usage</a> •
-  <a href="#project-structure">Structure</a> •
-  <a href="#team">Team</a>
+ <p align="center">
+  <a href="#overview"><img src="https://img.shields.io/badge/🏠_Overview-Overview-2563EB?style=for-the-badge" alt="Overview"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/⚡_Features-Features-7C3AED?style=for-the-badge" alt="Features"></a>
+  <a href="#algorithm-categories"><img src="https://img.shields.io/badge/🧬_Algorithms-Algorithms-0891B2?style=for-the-badge" alt="Algorithms"></a>
+  <a href="#desktop-application"><img src="https://img.shields.io/badge/🖥️_Desktop_GUI-GUI-0D9488?style=for-the-badge" alt="GUI"></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/📦_Installation-Install-D97706?style=for-the-badge" alt="Installation"></a>
+  <a href="#usage"><img src="https://img.shields.io/badge/🚀_Usage-Usage-DB2777?style=for-the-badge" alt="Usage"></a>
+  <a href="#project-structure"><img src="https://img.shields.io/badge/📁_Structure-Structure-475569?style=for-the-badge" alt="Structure"></a>
+  <a href="#team"><img src="https://img.shields.io/badge/👥_Team-Team-4F46E5?style=for-the-badge" alt="Team"></a>
 </p>
----
 ## Overview
 
 BioKit is an integrated toolkit developed for the **Bioinformatics Algorithms** course at the Faculty of Science, Alexandria University.
